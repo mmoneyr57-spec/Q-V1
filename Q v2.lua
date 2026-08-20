@@ -1,12 +1,9 @@
--- [[ GREEDY GROWERS LIGHTNING TIMER - IMPROVED ]]
--- ระบบตรวจจับและแจ้งเตือนเวลาสายฟ้าผ่า (แม่นยำ + UI สวย)
+-- [[ GREEDY GROWERS LIGHTNING TIMER - FIXED PLOT DETECTION ]]
 
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 local StarterGui = game:GetService("StarterGui")
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
 
 -- ==================== UI ====================
 local gui = Instance.new("ScreenGui")
@@ -23,8 +20,7 @@ mainFrame.BackgroundTransparency = 0.15
 mainFrame.BorderSizePixel = 0
 mainFrame.Parent = gui
 
-local corner = Instance.new("UICorner", mainFrame)
-corner.CornerRadius = UDim.new(0, 12)
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
 
 local stroke = Instance.new("UIStroke", mainFrame)
 stroke.Thickness = 2
@@ -52,7 +48,7 @@ timerLabel.Font = Enum.Font.GothamBold
 timerLabel.TextXAlignment = Enum.TextXAlignment.Center
 timerLabel.Parent = mainFrame
 
--- ทำให้ลากได้
+-- ลากได้
 local dragging, dragStart, startPos
 mainFrame.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -75,53 +71,66 @@ UserInputService.InputEnded:Connect(function(input)
     end
 end)
 
--- ==================== ฟังก์ชันหลัก ====================
-
+-- ==================== หาแปลง (แบบใหม่ที่ถูกต้อง) ====================
 local function getMyPlot()
-    local plots = workspace:FindFirstChild("Plots")
-    if not plots then return nil end
-    
-    for _, plot in pairs(plots:GetChildren()) do
-        local owner = plot:FindFirstChild("Owner")
-        if owner and (owner.Value == LocalPlayer.Name or owner.Value == LocalPlayer) then
-            return plot
+    -- วิธีที่ 1: โครงสร้างใหม่ของเกม
+    local field = workspace:FindFirstChild("BigField")
+    if field then
+        local plots = field:FindFirstChild("PlayerPlots")
+        if plots then
+            for _, plot in pairs(plots:GetChildren()) do
+                if plot:GetAttribute("OwnerUserId") == LocalPlayer.UserId then
+                    return plot
+                end
+            end
         end
     end
+
+    -- วิธีที่ 2: เผื่อเกมใช้ชื่ออื่น
+    local plots = workspace:FindFirstChild("Plots") or workspace:FindFirstChild("PlayerPlots")
+    if plots then
+        for _, plot in pairs(plots:GetChildren()) do
+            local owner = plot:FindFirstChild("Owner")
+            if owner then
+                if owner.Value == LocalPlayer.Name or owner.Value == LocalPlayer or owner.Value == LocalPlayer.UserId then
+                    return plot
+                end
+            end
+            if plot:GetAttribute("OwnerUserId") == LocalPlayer.UserId then
+                return plot
+            end
+        end
+    end
+
     return nil
 end
 
+-- หาตัวจับเวลาสายฟ้า
 local function findTimerValue(tree)
     if not tree then return nil end
-    
-    -- รายชื่อตัวแปรที่อาจเป็นตัวจับเวลา (ครอบคลุมหลายเวอร์ชันของเกม)
+
     local possibleNames = {
-        "LightningTime",
-        "TimeLeft",
-        "StrikeTimer",
-        "LightningTimer",
-        "Timer",
-        "StrikeTime",
-        "NextStrike",
-        "LightningCountdown"
+        "LightningTime", "TimeLeft", "StrikeTimer", "LightningTimer",
+        "Timer", "StrikeTime", "NextStrike", "LightningCountdown", "Countdown"
     }
-    
+
     for _, name in ipairs(possibleNames) do
         local val = tree:FindFirstChild(name)
-        if val and (val:IsA("NumberValue") or val:IsA("IntValue") or val:IsA("NumberValue")) then
+        if val and (val:IsA("NumberValue") or val:IsA("IntValue")) then
             return val
         end
     end
-    
-    -- ถ้าไม่เจอ ลองค้นหาแบบลึก
+
+    -- ค้นหาแบบลึก
     for _, child in pairs(tree:GetDescendants()) do
-        if (child:IsA("NumberValue") or child:IsA("IntValue")) then
-            local lowerName = string.lower(child.Name)
-            if string.find(lowerName, "light") or string.find(lowerName, "strike") or string.find(lowerName, "timer") or string.find(lowerName, "time") then
+        if child:IsA("NumberValue") or child:IsA("IntValue") then
+            local lower = string.lower(child.Name)
+            if string.find(lower, "light") or string.find(lower, "strike") or string.find(lower, "timer") or string.find(lower, "time") or string.find(lower, "count") then
                 return child
             end
         end
     end
-    
+
     return nil
 end
 
@@ -134,8 +143,7 @@ local function sendNotification(timeLeft)
             Duration = 2.5
         })
     end)
-    
-    -- เล่นเสียงเตือน
+
     local sound = Instance.new("Sound", workspace)
     sound.SoundId = "rbxassetid://9114223141"
     sound.Volume = 1.5
@@ -144,46 +152,59 @@ local function sendNotification(timeLeft)
 end
 
 -- ==================== ลูปหลัก ====================
-local currentColor = Color3.fromRGB(0, 255, 100)
-
 task.spawn(function()
     while task.wait(0.05) do
-        local success, err = pcall(function()
+        local success = pcall(function()
             local myPlot = getMyPlot()
-            
+
             if not myPlot then
                 timerLabel.Text = "❌ หาแปลงไม่เจอ"
                 timerLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
                 stroke.Color = Color3.fromRGB(255, 80, 80)
                 return
             end
-            
-            local currentTree = myPlot:FindFirstChild("CurrentTree") or myPlot:FindFirstChild("Tree")
+
+            -- หาต้นไม้ (ชื่ออาจเป็น PlotTree_xxx หรือ CurrentTree)
+            local currentTree = nil
+            for _, child in pairs(myPlot:GetChildren()) do
+                if child.Name:match("PlotTree") or child.Name == "CurrentTree" or child.Name == "Tree" then
+                    currentTree = child
+                    break
+                end
+            end
+
+            -- ถ้ายังไม่เจอ ลองหาจาก Descendants
+            if not currentTree then
+                for _, child in pairs(myPlot:GetDescendants()) do
+                    if child.Name:match("PlotTree") or child.Name == "CurrentTree" then
+                        currentTree = child
+                        break
+                    end
+                end
+            end
+
             local timerValue = findTimerValue(currentTree)
-            
+
             if not timerValue then
-                timerLabel.Text = "🌱 ยังไม่มีต้นไม้"
+                timerLabel.Text = "🌱 ยังไม่มีต้นไม้ / ไม่มีตัวจับเวลา"
                 timerLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
                 stroke.Color = Color3.fromRGB(100, 100, 100)
                 return
             end
-            
+
             local timeLeft = tonumber(timerValue.Value) or 0
-            
-            -- อัปเดตข้อความ
+
             if timeLeft > 0 then
                 timerLabel.Text = string.format("⚡ %.1f วินาที", timeLeft)
             else
                 timerLabel.Text = "⚡ ฟ้าผ่าแล้ว!"
             end
-            
-            -- เปลี่ยนสีตามเวลา
+
             if timeLeft <= 3 then
                 timerLabel.TextColor3 = Color3.fromRGB(255, 50, 50)
                 stroke.Color = Color3.fromRGB(255, 50, 50)
                 timerLabel.TextSize = 24
-                
-                -- แจ้งเตือนทุก 2.5 วินาที
+
                 if tick() - lastNotified > 2.5 then
                     sendNotification(timeLeft)
                     lastNotified = tick()
@@ -198,7 +219,7 @@ task.spawn(function()
                 timerLabel.TextSize = 20
             end
         end)
-        
+
         if not success then
             timerLabel.Text = "⚠️ เกิดข้อผิดพลาด"
             timerLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
@@ -206,4 +227,4 @@ task.spawn(function()
     end
 end)
 
-print("✅ Greedy Growers Lightning Timer (Improved) Loaded!")
+print("✅ Lightning Timer Fixed - รองรับโครงสร้างใหม่ของเกม")
