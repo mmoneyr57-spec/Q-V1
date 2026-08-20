@@ -1,4 +1,4 @@
--- [[ GREEDY GROWERS LIGHTNING TIMER - FIXED PLOT DETECTION ]]
+-- [[ GREEDY GROWERS LIGHTNING TIMER - DEEP SEARCH + DEBUG ]]
 
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
@@ -13,10 +13,10 @@ gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
 local mainFrame = Instance.new("Frame")
-mainFrame.Size = UDim2.new(0, 230, 0, 70)
-mainFrame.Position = UDim2.new(1, -250, 0.38, 0)
+mainFrame.Size = UDim2.new(0, 260, 0, 90)
+mainFrame.Position = UDim2.new(1, -280, 0.35, 0)
 mainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
-mainFrame.BackgroundTransparency = 0.15
+mainFrame.BackgroundTransparency = 0.12
 mainFrame.BorderSizePixel = 0
 mainFrame.Parent = gui
 
@@ -25,10 +25,9 @@ Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
 local stroke = Instance.new("UIStroke", mainFrame)
 stroke.Thickness = 2
 stroke.Color = Color3.fromRGB(0, 200, 255)
-stroke.Transparency = 0.3
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, 0, 0, 22)
+title.Size = UDim2.new(1, 0, 0, 20)
 title.Position = UDim2.new(0, 0, 0, 4)
 title.BackgroundTransparency = 1
 title.Text = "⚡ LIGHTNING TIMER"
@@ -38,15 +37,27 @@ title.Font = Enum.Font.GothamBold
 title.Parent = mainFrame
 
 local timerLabel = Instance.new("TextLabel")
-timerLabel.Size = UDim2.new(1, -16, 0, 36)
-timerLabel.Position = UDim2.new(0, 8, 0, 26)
+timerLabel.Size = UDim2.new(1, -12, 0, 28)
+timerLabel.Position = UDim2.new(0, 6, 0, 24)
 timerLabel.BackgroundTransparency = 1
 timerLabel.Text = "กำลังค้นหา..."
 timerLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-timerLabel.TextSize = 20
+timerLabel.TextSize = 18
 timerLabel.Font = Enum.Font.GothamBold
 timerLabel.TextXAlignment = Enum.TextXAlignment.Center
 timerLabel.Parent = mainFrame
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -12, 0, 28)
+statusLabel.Position = UDim2.new(0, 6, 0, 52)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = ""
+statusLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+statusLabel.TextSize = 12
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextXAlignment = Enum.TextXAlignment.Center
+statusLabel.TextWrapped = true
+statusLabel.Parent = mainFrame
 
 -- ลากได้
 local dragging, dragStart, startPos
@@ -71,9 +82,8 @@ UserInputService.InputEnded:Connect(function(input)
     end
 end)
 
--- ==================== หาแปลง (แบบใหม่ที่ถูกต้อง) ====================
+-- ==================== หาแปลง ====================
 local function getMyPlot()
-    -- วิธีที่ 1: โครงสร้างใหม่ของเกม
     local field = workspace:FindFirstChild("BigField")
     if field then
         local plots = field:FindFirstChild("PlayerPlots")
@@ -86,52 +96,76 @@ local function getMyPlot()
         end
     end
 
-    -- วิธีที่ 2: เผื่อเกมใช้ชื่ออื่น
-    local plots = workspace:FindFirstChild("Plots") or workspace:FindFirstChild("PlayerPlots")
-    if plots then
-        for _, plot in pairs(plots:GetChildren()) do
-            local owner = plot:FindFirstChild("Owner")
-            if owner then
-                if owner.Value == LocalPlayer.Name or owner.Value == LocalPlayer or owner.Value == LocalPlayer.UserId then
+    for _, name in ipairs({"Plots", "PlayerPlots", "PlotFolder"}) do
+        local plots = workspace:FindFirstChild(name)
+        if plots then
+            for _, plot in pairs(plots:GetChildren()) do
+                if plot:GetAttribute("OwnerUserId") == LocalPlayer.UserId then
+                    return plot
+                end
+                local owner = plot:FindFirstChild("Owner")
+                if owner and (owner.Value == LocalPlayer.Name or owner.Value == LocalPlayer or owner.Value == LocalPlayer.UserId) then
                     return plot
                 end
             end
-            if plot:GetAttribute("OwnerUserId") == LocalPlayer.UserId then
-                return plot
-            end
         end
     end
-
     return nil
 end
 
--- หาตัวจับเวลาสายฟ้า
-local function findTimerValue(tree)
-    if not tree then return nil end
+-- ==================== ค้นหาตัวจับเวลาแบบดุมาก ====================
+local function findAnyTimer(plot)
+    if not plot then return nil, "ไม่มีแปลง" end
 
-    local possibleNames = {
-        "LightningTime", "TimeLeft", "StrikeTimer", "LightningTimer",
-        "Timer", "StrikeTime", "NextStrike", "LightningCountdown", "Countdown"
-    }
+    -- 1. หา NumberValue / IntValue ทุกตัวในแปลง
+    local candidates = {}
 
-    for _, name in ipairs(possibleNames) do
-        local val = tree:FindFirstChild(name)
-        if val and (val:IsA("NumberValue") or val:IsA("IntValue")) then
-            return val
-        end
-    end
+    for _, obj in pairs(plot:GetDescendants()) do
+        if obj:IsA("NumberValue") or obj:IsA("IntValue") then
+            local name = string.lower(obj.Name)
+            local value = tonumber(obj.Value) or 0
 
-    -- ค้นหาแบบลึก
-    for _, child in pairs(tree:GetDescendants()) do
-        if child:IsA("NumberValue") or child:IsA("IntValue") then
-            local lower = string.lower(child.Name)
-            if string.find(lower, "light") or string.find(lower, "strike") or string.find(lower, "timer") or string.find(lower, "time") or string.find(lower, "count") then
-                return child
+            -- ให้คะแนนความน่าจะเป็น
+            local score = 0
+            if string.find(name, "light") then score = score + 10 end
+            if string.find(name, "strike") then score = score + 10 end
+            if string.find(name, "timer") then score = score + 8 end
+            if string.find(name, "time") then score = score + 5 end
+            if string.find(name, "count") then score = score + 5 end
+            if string.find(name, "left") then score = score + 4 end
+            if string.find(name, "next") then score = score + 3 end
+
+            -- ถ้าค่าอยู่ระหว่าง 0-120 วินาที น่าจะใช่
+            if value > 0 and value <= 120 then
+                score = score + 6
             end
+
+            table.insert(candidates, {
+                obj = obj,
+                name = obj.Name,
+                value = value,
+                score = score
+            })
         end
     end
 
-    return nil
+    -- เรียงตามคะแนนสูงสุด
+    table.sort(candidates, function(a, b)
+        return a.score > b.score
+    end)
+
+    if #candidates > 0 and candidates[1].score >= 5 then
+        return candidates[1].obj, candidates[1].name
+    end
+
+    -- ถ้ายังไม่เจอ ลองเอาตัวแรกที่ค่าอยู่ในช่วงสมเหตุสมผล
+    for _, c in ipairs(candidates) do
+        if c.value > 0 and c.value <= 180 then
+            return c.obj, c.name
+        end
+    end
+
+    return nil, "ไม่พบตัวจับเวลา"
 end
 
 local lastNotified = 0
@@ -139,7 +173,7 @@ local function sendNotification(timeLeft)
     pcall(function()
         StarterGui:SetCore("SendNotification", {
             Title = "⚠️ เตือนภัยสายฟ้า!",
-            Text = string.format("ฟ้าจะผ่าใน %.1f วินาที! รีบเก็บเกี่ยว!", timeLeft),
+            Text = string.format("ฟ้าจะผ่าใน %.1f วินาที!", timeLeft),
             Duration = 2.5
         })
     end)
@@ -153,40 +187,23 @@ end
 
 -- ==================== ลูปหลัก ====================
 task.spawn(function()
-    while task.wait(0.05) do
+    while task.wait(0.08) do
         local success = pcall(function()
             local myPlot = getMyPlot()
 
             if not myPlot then
                 timerLabel.Text = "❌ หาแปลงไม่เจอ"
+                statusLabel.Text = "ยังไม่พบแปลงของคุณ"
                 timerLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
                 stroke.Color = Color3.fromRGB(255, 80, 80)
                 return
             end
 
-            -- หาต้นไม้ (ชื่ออาจเป็น PlotTree_xxx หรือ CurrentTree)
-            local currentTree = nil
-            for _, child in pairs(myPlot:GetChildren()) do
-                if child.Name:match("PlotTree") or child.Name == "CurrentTree" or child.Name == "Tree" then
-                    currentTree = child
-                    break
-                end
-            end
-
-            -- ถ้ายังไม่เจอ ลองหาจาก Descendants
-            if not currentTree then
-                for _, child in pairs(myPlot:GetDescendants()) do
-                    if child.Name:match("PlotTree") or child.Name == "CurrentTree" then
-                        currentTree = child
-                        break
-                    end
-                end
-            end
-
-            local timerValue = findTimerValue(currentTree)
+            local timerValue, foundName = findAnyTimer(myPlot)
 
             if not timerValue then
-                timerLabel.Text = "🌱 ยังไม่มีต้นไม้ / ไม่มีตัวจับเวลา"
+                timerLabel.Text = "🌱 ยังไม่มีต้นไม้"
+                statusLabel.Text = "ปลูกต้นไม้แล้วรอสักครู่..."
                 timerLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
                 stroke.Color = Color3.fromRGB(100, 100, 100)
                 return
@@ -196,14 +213,16 @@ task.spawn(function()
 
             if timeLeft > 0 then
                 timerLabel.Text = string.format("⚡ %.1f วินาที", timeLeft)
+                statusLabel.Text = "พบ: " .. tostring(foundName)
             else
-                timerLabel.Text = "⚡ ฟ้าผ่าแล้ว!"
+                timerLabel.Text = "⚡ ฟ้าผ่าแล้ว / พร้อมเก็บ"
+                statusLabel.Text = "พบ: " .. tostring(foundName)
             end
 
-            if timeLeft <= 3 then
+            if timeLeft <= 3 and timeLeft > 0 then
                 timerLabel.TextColor3 = Color3.fromRGB(255, 50, 50)
                 stroke.Color = Color3.fromRGB(255, 50, 50)
-                timerLabel.TextSize = 24
+                timerLabel.TextSize = 22
 
                 if tick() - lastNotified > 2.5 then
                     sendNotification(timeLeft)
@@ -212,19 +231,19 @@ task.spawn(function()
             elseif timeLeft <= 7 then
                 timerLabel.TextColor3 = Color3.fromRGB(255, 170, 0)
                 stroke.Color = Color3.fromRGB(255, 170, 0)
-                timerLabel.TextSize = 20
+                timerLabel.TextSize = 18
             else
                 timerLabel.TextColor3 = Color3.fromRGB(0, 255, 120)
                 stroke.Color = Color3.fromRGB(0, 200, 255)
-                timerLabel.TextSize = 20
+                timerLabel.TextSize = 18
             end
         end)
 
         if not success then
             timerLabel.Text = "⚠️ เกิดข้อผิดพลาด"
-            timerLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+            statusLabel.Text = ""
         end
     end
 end)
 
-print("✅ Lightning Timer Fixed - รองรับโครงสร้างใหม่ของเกม")
+print("✅ Lightning Timer Deep Search Loaded")
